@@ -1,0 +1,31 @@
+[package]
+name = "rv32-emu"
+version = "0.1.0"
+edition = "2024"
+description = "A small RISC-V (RV32I) emulator written in Rust"
+license = "MIT"
+readme = "README.md"
+keywords = ["riscv", "emulator", "rv32i", "embedded"]
+categories = ["emulators", "embedded"]
+
+[lib]
+name = "rv32_emu"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rvemu"
+path = "src/main.rs"
+
+[dependencies]
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
