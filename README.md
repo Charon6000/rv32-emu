@@ -5,7 +5,7 @@
 
 A small, readable **RISC-V RV32I emulator** written in Rust, with bare-metal firmware written in C.
 
-> **Status: work in progress.** The project skeleton and CI are in place; the instruction set is being implemented. See the [roadmap](#roadmap).
+> **Status: work in progress.** The instruction decoder and the CPU core (all of RV32I) are implemented and unit-tested. The bus, devices, ELF loader and CLI are next. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -56,11 +56,26 @@ flowchart LR
 | `elf`     | loads ELF32 executables                                  |
 | `error`   | shared error type                                        |
 
+## Design decisions
+
+- **Decode once, execute on a typed enum.** `decode()` turns a word into an `Instruction` with every immediate already sign-extended, so the CPU never touches raw bit fields. Reserved encodings and unsupported extensions (M, A, C, Zicsr) are rejected as illegal instructions instead of being silently ignored.
+- **The CPU depends on a `Memory` trait, not on a concrete bus.** `Cpu::step` is generic over `Memory`, which is why the CPU was testable before any RAM or UART existed, and why the real bus (day 5) will plug in without touching it.
+- **Failed instructions have no side effects.** If a step returns an error (illegal instruction, unmapped address, misaligned jump), the PC and registers are exactly as before the instruction.
+- **Errors are values.** The library has no `unwrap()` and no `unsafe` (`unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"` in `Cargo.toml`).
+- **Tests are independent of the code under test.** The decoder is checked against words taken from real assembler output, and against a separate test-only encoder written from the spec's format diagrams, so a bug has to be made twice, identically, to go unnoticed.
+
+## Behaviour notes
+
+- `ecall` and `ebreak` do not trap; `step` returns `StepEvent::Ecall` / `StepEvent::Ebreak` with the PC already advanced, so the host (for example the CLI) decides what they mean.
+- Every instruction must be 4-byte aligned (no compressed extension); a misaligned PC or taken jump/branch target is an error. A branch that is *not* taken never traps.
+- Misaligned loads and stores are not trapped by the CPU; whether they work is up to the `Memory` implementation.
+- `fence` is a no-op (single hart, no caches).
+
 ## Roadmap
 
 - [x] Project skeleton, CI, license
-- [ ] Instruction decoder
-- [ ] CPU core (ALU, loads/stores, branches, jumps)
+- [x] Instruction decoder
+- [x] CPU core (ALU, loads/stores, branches, jumps)
 - [ ] Bus, RAM and UART
 - [ ] ELF loader and CLI
 - [ ] C firmware (hello world)
