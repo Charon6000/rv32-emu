@@ -5,7 +5,7 @@
 
 A small, readable **RISC-V RV32I emulator** written in Rust, with bare-metal firmware written in C.
 
-> **Status: work in progress.** The instruction decoder and the CPU core (all of RV32I) are implemented and unit-tested. The bus, devices, ELF loader and CLI are next. See the [roadmap](#roadmap).
+> **Status: work in progress.** The decoder, CPU core (all of RV32I), bus, RAM and UART are implemented and tested; machine code in RAM can already print through the UART. The ELF loader and CLI are next. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -28,12 +28,28 @@ cargo test
 cargo run -- --help   # CLI is not implemented yet
 ```
 
-## Planned memory map
+## Memory map
 
-| Region | Base address  | Notes                  |
-|--------|---------------|------------------------|
-| UART   | `0x1000_0000` | write a byte to print  |
-| RAM    | `0x8000_0000` | program is loaded here |
+| Region | Base address  | Size   | Notes                  |
+|--------|---------------|--------|------------------------|
+| UART   | `0x1000_0000` | 8 B    | see registers below    |
+| RAM    | `0x8000_0000` | 16 MiB | program is loaded here |
+
+Any access outside these regions fails with an `Unmapped` error carrying the faulting address.
+
+### UART registers
+
+| Offset | Name     | Access | Meaning                                   |
+|--------|----------|--------|-------------------------------------------|
+| `0x0`  | `TX`     | write  | the low byte is printed to the output     |
+| `0x4`  | `STATUS` | read   | bit 0 = transmitter ready (always 1 here) |
+
+Firmware prints a character with a single byte store, for example in C:
+
+```c
+#define UART_TX (*(volatile unsigned char *)0x10000000)
+UART_TX = 'A';
+```
 
 ## Architecture
 
@@ -51,7 +67,7 @@ flowchart LR
 |-----------|----------------------------------------------------------|
 | `decode`  | instruction word to `Instruction` (R/I/S/B/U/J formats)  |
 | `cpu`     | registers, program counter, instruction execution        |
-| `bus`     | routes accesses to devices by address                    |
+| `bus`     | `Memory` (CPU side), `Device` (peripheral side), `Bus` address map |
 | `devices` | RAM, UART                                                |
 | `elf`     | loads ELF32 executables                                  |
 | `error`   | shared error type                                        |
@@ -60,6 +76,8 @@ flowchart LR
 
 - **Decode once, execute on a typed enum.** `decode()` turns a word into an `Instruction` with every immediate already sign-extended, so the CPU never touches raw bit fields. Reserved encodings and unsupported extensions (M, A, C, Zicsr) are rejected as illegal instructions instead of being silently ignored.
 - **The CPU depends on a `Memory` trait, not on a concrete bus.** `Cpu::step` is generic over `Memory`, which is why the CPU was testable before any RAM or UART existed, and why the real bus (day 5) will plug in without touching it.
+- **Devices know offsets, not addresses.** A `Device` only sees offsets from its own base and the `Bus` decides where it lives, so RAM or a UART can be remapped (or instantiated twice) without touching the device. The bus only forwards an access if it fits entirely inside one device, and refuses overlapping or out-of-range mappings when they are made, not when they are first hit.
+- **The UART writes to any `Write` sink.** It targets stdout in the CLI and a `SharedBuffer` in tests, so firmware output can be asserted on without capturing the process's stdout.
 - **Failed instructions have no side effects.** If a step returns an error (illegal instruction, unmapped address, misaligned jump), the PC and registers are exactly as before the instruction.
 - **Errors are values.** The library has no `unwrap()` and no `unsafe` (`unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"` in `Cargo.toml`).
 - **Tests are independent of the code under test.** The decoder is checked against words taken from real assembler output, and against a separate test-only encoder written from the spec's format diagrams, so a bug has to be made twice, identically, to go unnoticed.
@@ -76,7 +94,7 @@ flowchart LR
 - [x] Project skeleton, CI, license
 - [x] Instruction decoder
 - [x] CPU core (ALU, loads/stores, branches, jumps)
-- [ ] Bus, RAM and UART
+- [x] Bus, RAM and UART
 - [ ] ELF loader and CLI
 - [ ] C firmware (hello world)
 - [ ] `riscv-tests` compliance runner
