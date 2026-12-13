@@ -27,6 +27,29 @@ pub enum Error {
         /// The offending address.
         addr: u32,
     },
+
+    /// A device cannot be mapped there: it is empty or would extend past the
+    /// end of the 32-bit address space.
+    #[error("invalid device mapping: base {base:#010x}, size {size:#x}")]
+    InvalidMapping {
+        /// Requested base address.
+        base: u32,
+        /// Size of the device in bytes.
+        size: u32,
+    },
+
+    /// A device cannot be mapped there: it overlaps an already mapped device.
+    #[error("device mapping overlaps an existing device: base {base:#010x}, size {size:#x}")]
+    MappingOverlap {
+        /// Requested base address.
+        base: u32,
+        /// Size of the device in bytes.
+        size: u32,
+    },
+
+    /// A host I/O operation failed (for example, the UART's output was closed).
+    #[error("I/O error: {0}")]
+    Io(std::io::ErrorKind),
 }
 
 /// Convenience alias used throughout the crate.
