@@ -6,14 +6,15 @@
 //!
 //! - [`decode`] turns a 32-bit instruction word into a structured instruction,
 //! - [`cpu`] holds the architectural state (registers, PC) and executes instructions,
-//! - [`bus`] defines the [`bus::Memory`] interface the CPU uses (the real
-//!   address map with RAM and UART is still to come),
-//! - [`devices`] will contain the memory-mapped peripherals,
+//! - [`bus`] defines the [`bus::Memory`] interface the CPU uses, the
+//!   [`bus::Device`] trait for peripherals, and the [`bus::Bus`] that maps
+//!   devices into the address space,
+//! - [`devices`] contains the memory-mapped peripherals (RAM and UART),
 //! - [`elf`] will load ELF executables into memory,
 //! - [`error`] defines the error type shared by all of the above.
 //!
-//! The decoder and the CPU core are implemented; the remaining modules are
-//! still stubs, see the roadmap in the README.
+//! The decoder, CPU, bus and devices are implemented; the ELF loader and
+//! the CLI are still to come, see the roadmap in the README.
 
 pub mod bus;
 pub mod cpu;
