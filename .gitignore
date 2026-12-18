@@ -1,5 +1,6 @@
 /target
 *.elf
+/firmware/build/
 *.o
 *.bin
 .DS_Store
