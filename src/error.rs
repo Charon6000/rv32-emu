@@ -50,6 +50,17 @@ pub enum Error {
     /// A host I/O operation failed (for example, the UART's output was closed).
     #[error("I/O error: {0}")]
     Io(std::io::ErrorKind),
+
+    /// The file is not an ELF executable this emulator can run.
+    #[error("invalid ELF: {0}")]
+    InvalidElf(String),
+
+    /// The program executed an `ecall` with a number the emulator does not implement.
+    #[error("unsupported ecall {number} (only exit = 93 is implemented)")]
+    UnsupportedEcall {
+        /// The value of register `a7` at the time of the call.
+        number: u32,
+    },
 }
 
 /// Convenience alias used throughout the crate.
