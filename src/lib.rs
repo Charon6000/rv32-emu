@@ -10,11 +10,13 @@
 //!   [`bus::Device`] trait for peripherals, and the [`bus::Bus`] that maps
 //!   devices into the address space,
 //! - [`devices`] contains the memory-mapped peripherals (RAM and UART),
-//! - [`elf`] will load ELF executables into memory,
+//! - [`elf`] loads ELF executables into memory,
+//! - [`run`] drives the CPU until the program exits and implements the
+//!   `exit` environment call,
 //! - [`error`] defines the error type shared by all of the above.
 //!
-//! The decoder, CPU, bus and devices are implemented; the ELF loader and
-//! the CLI are still to come, see the roadmap in the README.
+//! The `rvemu` binary (`src/main.rs`) is a thin command-line wrapper around
+//! these pieces.
 
 pub mod bus;
 pub mod cpu;
@@ -22,6 +24,7 @@ pub mod decode;
 pub mod devices;
 pub mod elf;
 pub mod error;
+pub mod run;
 
 #[cfg(test)]
 mod testutil;
