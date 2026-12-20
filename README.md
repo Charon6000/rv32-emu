@@ -42,13 +42,14 @@ cargo run --release -- run firmware/build/fibonacci.elf
 ## Usage
 
 ```text
-rvemu run <ELF> [--max-steps N] [--ram-mib M]
+rvemu run <ELF> [--max-steps N] [--ram-mib M] [--trace]
 ```
 
 | Option        | Meaning                                              | Default |
 |---------------|------------------------------------------------------|---------|
 | `--max-steps` | stop after N instructions (guards against infinite loops) | none |
 | `--ram-mib`   | amount of RAM in MiB                                 | 16      |
+| `--trace`     | print every executed instruction to stderr (see [Tracing](#tracing)) | off |
 
 The exit status of `rvemu` is the exit code of the emulated program (low 8 bits). Emulator-level conditions use these statuses:
 
@@ -58,6 +59,23 @@ The exit status of `rvemu` is the exit code of the emulated program (low 8 bits)
 | 2      | invalid command line                                 |
 | 124    | `--max-steps` reached (same as coreutils `timeout`)  |
 | 133    | the program executed `ebreak` (128 + SIGTRAP)        |
+
+### Tracing
+
+`rvemu run --trace prog.elf` prints one line per executed instruction to **stderr** (stdout stays the program's UART output, so the two can be redirected separately):
+
+```text
+80000000  100005b7  lui a1, 0x10000               a1=0x10000000
+80000004  04100613  addi a2, zero, 65             a2=0x00000041
+80000008  00c58023  sb a2, 0(a1)                  [0x10000000] <- 0x41
+8000000c  05d00893  addi a7, zero, 93             a7=0x0000005d
+80000010  00000513  addi a0, zero, 0              a0=0x00000000
+80000014  00000073  ecall
+```
+
+Columns: PC, raw word, disassembly (objdump `no-aliases` style), effects. Effects are `reg=value` for a register write (never for `x0`), `reg=value <- [addr]` for a load, `[addr] <- value` for a store (truncated to the access width) and `-> target` when the next PC is not `pc + 4`. Branch and `jal` offsets are relative decimals.
+
+The disassembler is checked against `llvm-objdump -M no-aliases` on every instruction of the firmware and rv32ui ELFs (`tests/disasm_crosscheck.rs`). Comparing the trace with Renode is described in [docs/renode.md](docs/renode.md).
 
 ### Environment calls
 
@@ -195,7 +213,8 @@ flowchart LR
 - [x] ELF loader and CLI
 - [x] C firmware (hello world, Fibonacci)
 - [x] `riscv-tests` compliance runner (rv32ui: 43/43)
-- [ ] Execution trace (`--trace`) and comparison with [Renode](https://renode.io)
+- [x] Execution trace (`--trace`), disassembler checked against `llvm-objdump`
+- [x] Trace compared with real [Renode](https://renode.io) on `rv32ui-add` (424 recorded instructions identical; see `docs/renode.md`). More programs to compare
 
 ## Development
 

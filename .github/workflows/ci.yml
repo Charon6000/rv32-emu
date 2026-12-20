@@ -38,6 +38,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+      - name: Trace comparison tool
+        run: python3 tools/test_tracediff.py
+
   firmware:
     name: C firmware on the emulator
     runs-on: ubuntu-latest
@@ -83,3 +86,8 @@ jobs:
         run: cargo test --test riscv_tests -- --nocapture
         env:
           REQUIRE_RISCV_TESTS: "1"
+
+      - name: Check the disassembler against llvm-objdump
+        run: cargo test --test disasm_crosscheck -- --nocapture
+        env:
+          REQUIRE_OBJDUMP: "1"
