@@ -10,6 +10,8 @@
 //! does not implement (M, A, C, Zicsr, ...), are rejected with
 //! [`Error::IllegalInstruction`].
 
+use std::fmt;
+
 use crate::error::{Error, Result};
 
 const OPCODE_LOAD: u32 = 0x03;
@@ -150,6 +152,144 @@ pub enum Instruction {
     Ecall,
     /// `ebreak`: breakpoint.
     Ebreak,
+}
+
+/// ABI names of the 32 integer registers, indexed by register number.
+const REG_NAMES: [&str; 32] = [
+    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4",
+    "a5", "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4",
+    "t5", "t6",
+];
+
+/// ABI name (`a0`, `sp`, ...) of register `index`; `"?"` if out of range.
+#[must_use]
+pub fn reg_name(index: u8) -> &'static str {
+    REG_NAMES.get(usize::from(index)).copied().unwrap_or("?")
+}
+
+impl AluOp {
+    /// Mnemonic of the register-register form (`add`, `sra`, ...).
+    #[must_use]
+    pub fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::Sll => "sll",
+            Self::Slt => "slt",
+            Self::Sltu => "sltu",
+            Self::Xor => "xor",
+            Self::Srl => "srl",
+            Self::Sra => "sra",
+            Self::Or => "or",
+            Self::And => "and",
+        }
+    }
+
+    /// Mnemonic of the immediate form (`addi`, `srai`, ...).
+    fn mnemonic_imm(self) -> &'static str {
+        match self {
+            Self::Add | Self::Sub => "addi",
+            Self::Sll => "slli",
+            Self::Slt => "slti",
+            Self::Sltu => "sltiu",
+            Self::Xor => "xori",
+            Self::Srl => "srli",
+            Self::Sra => "srai",
+            Self::Or => "ori",
+            Self::And => "andi",
+        }
+    }
+}
+
+impl BranchOp {
+    fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Beq => "beq",
+            Self::Bne => "bne",
+            Self::Blt => "blt",
+            Self::Bge => "bge",
+            Self::Bltu => "bltu",
+            Self::Bgeu => "bgeu",
+        }
+    }
+}
+
+impl LoadOp {
+    fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Lb => "lb",
+            Self::Lh => "lh",
+            Self::Lw => "lw",
+            Self::Lbu => "lbu",
+            Self::Lhu => "lhu",
+        }
+    }
+}
+
+impl StoreOp {
+    fn mnemonic(self) -> &'static str {
+        match self {
+            Self::Sb => "sb",
+            Self::Sh => "sh",
+            Self::Sw => "sw",
+        }
+    }
+}
+
+impl Instruction {
+    /// The destination register, if the instruction has one.
+    #[must_use]
+    pub fn rd(&self) -> Option<u8> {
+        match *self {
+            Self::Lui { rd, .. }
+            | Self::Auipc { rd, .. }
+            | Self::Jal { rd, .. }
+            | Self::Jalr { rd, .. }
+            | Self::Load { rd, .. }
+            | Self::OpImm { rd, .. }
+            | Self::Op { rd, .. } => Some(rd),
+            Self::Branch { .. }
+            | Self::Store { .. }
+            | Self::Fence
+            | Self::FenceI
+            | Self::Ecall
+            | Self::Ebreak => None,
+        }
+    }
+}
+
+/// Disassembly in the style of `objdump -M no-aliases`: ABI register names,
+/// no pseudo-instructions. Branch and `jal` offsets are printed as signed
+/// decimal offsets relative to the instruction (not as absolute targets).
+impl fmt::Display for Instruction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let r = reg_name;
+        match *self {
+            Self::Lui { rd, imm } => write!(f, "lui {}, {:#x}", r(rd), imm >> 12),
+            Self::Auipc { rd, imm } => write!(f, "auipc {}, {:#x}", r(rd), imm >> 12),
+            Self::Jal { rd, imm } => write!(f, "jal {}, {imm}", r(rd)),
+            Self::Jalr { rd, rs1, imm } => write!(f, "jalr {}, {imm}({})", r(rd), r(rs1)),
+            Self::Branch { op, rs1, rs2, imm } => {
+                write!(f, "{} {}, {}, {imm}", op.mnemonic(), r(rs1), r(rs2))
+            }
+            Self::Load { op, rd, rs1, imm } => {
+                write!(f, "{} {}, {imm}({})", op.mnemonic(), r(rd), r(rs1))
+            }
+            Self::Store { op, rs1, rs2, imm } => {
+                write!(f, "{} {}, {imm}({})", op.mnemonic(), r(rs2), r(rs1))
+            }
+            Self::OpImm { op, rd, rs1, imm } => {
+                write!(f, "{} {}, {}, {imm}", op.mnemonic_imm(), r(rd), r(rs1))
+            }
+            Self::Op { op, rd, rs1, rs2 } => {
+                write!(f, "{} {}, {}, {}", op.mnemonic(), r(rd), r(rs1), r(rs2))
+            }
+            Self::Fence => f.write_str("fence"),
+            Self::FenceI => f.write_str("fence.i"),
+            Self::Ecall => f.write_str("ecall"),
+            Self::Ebreak => f.write_str("ebreak"),
+        }
+    }
 }
 
 /// Extracts the 7-bit major opcode from an instruction word.
