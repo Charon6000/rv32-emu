@@ -11,7 +11,18 @@ $ cargo run --release -- run firmware/build/hello.elf
 Hello from RISC-V!
 ```
 
-> **Status: work in progress.** C programs compiled for RV32I load from ELF files and run on the emulator, printing through a memory-mapped UART. All 43 programs of the official `riscv-tests` rv32ui suite pass ([details](#compliance)). Next: an execution trace and a comparison with Renode. See the [roadmap](#roadmap).
+> **Status: v0.1.0.** C programs compiled for RV32I load from ELF files and run on the emulator, printing through a memory-mapped UART. All 43 programs of the official `riscv-tests` rv32ui suite pass ([details](#compliance)), and `--trace` output was compared with [Renode](https://renode.io) on the same ELF ([details](docs/renode.md)). Not implemented: M/A/C extensions, CSRs, privilege levels and interrupts (see the [roadmap](#roadmap)).
+
+## At a glance
+
+| | |
+|---|---|
+| Instruction set | RV32I + `fence.i` (Zifencei), 4-byte instructions only |
+| Compliance | 43 / 43 official `riscv-tests` rv32ui programs |
+| Tests | 115 (unit, CLI, ELF loader, firmware, compliance, disassembler cross-check) |
+| Code | about 3,000 lines of Rust in `src/` (unit tests included), no `unsafe`, no `unwrap()`, `clippy -D warnings` clean |
+| Dependencies | `clap`, `object` (ELF parsing), `thiserror` |
+| Debugging | `--trace`: PC, instruction word, disassembly, register and memory effects |
 
 ## Why
 
@@ -169,6 +180,8 @@ flowchart LR
     Run --> CPU[cpu]
     CPU -->|fetch / load / store| Bus[bus]
     CPU --> Decoder[decode]
+    Run -.->|trace flag| Trace[trace]
+    Trace --> CPU
     Bus --> RAM[devices::Ram]
     Bus --> UART[devices::Uart]
 ```
@@ -181,6 +194,7 @@ flowchart LR
 | `devices` | RAM, UART                                                |
 | `elf`     | validates ELF32 RISC-V executables and loads their segments |
 | `run`     | step loop, `exit` environment call, instruction limit    |
+| `trace`   | `step_traced`: per-instruction record (register write, memory access, jump) and its text form |
 | `error`   | shared error type                                        |
 | `main.rs` | the `rvemu` command line (`clap`), a thin wrapper around the above |
 
@@ -214,7 +228,10 @@ flowchart LR
 - [x] C firmware (hello world, Fibonacci)
 - [x] `riscv-tests` compliance runner (rv32ui: 43/43)
 - [x] Execution trace (`--trace`), disassembler checked against `llvm-objdump`
-- [x] Trace compared with real [Renode](https://renode.io) on `rv32ui-add` (424 recorded instructions identical; see `docs/renode.md`). More programs to compare
+- [x] Trace compared with real [Renode](https://renode.io) on `rv32ui-add` (424 recorded instructions identical; see [docs/renode.md](docs/renode.md))
+- [x] v0.1.0 release
+
+Ideas for later: compare traces for more programs, M extension (multiply and divide), CSRs with machine-mode traps, a timer and interrupts, a GDB stub.
 
 ## Development
 
@@ -225,9 +242,16 @@ cargo test
 cargo doc --no-deps --open
 ```
 
-Tests come in four layers: unit tests next to the code (decoder, CPU, bus, devices, run loop), integration tests in `tests/` that exercise the ELF loader and the `rvemu` binary on hand-built ELF files, `tests/firmware.rs`, which runs the compiled C programs, and `tests/riscv_tests.rs`, which runs the official [compliance suite](#compliance). The last two are skipped with a message when their ELF files have not been built (`make -C firmware`, `bash compliance/build.sh`); set `REQUIRE_FIRMWARE=1` / `REQUIRE_RISCV_TESTS=1` (as CI does) to make that an error.
+Tests come in five layers: unit tests next to the code (decoder, CPU, bus, devices, run loop, trace), integration tests in `tests/` that exercise the ELF loader and the `rvemu` binary on hand-built ELF files, `tests/firmware.rs`, which runs the compiled C programs, `tests/riscv_tests.rs`, which runs the official [compliance suite](#compliance), and `tests/disasm_crosscheck.rs`, which compares the disassembler with `llvm-objdump`. The last three are skipped with a message when their inputs are missing (`make -C firmware`, `bash compliance/build.sh`, `llvm-objdump`); set `REQUIRE_FIRMWARE=1` / `REQUIRE_RISCV_TESTS=1` / `REQUIRE_OBJDUMP=1` (as CI does) to make that an error.
 
-CI runs the same checks on every push and pull request, plus one job that builds the firmware and runs it on the emulator, and one that runs the compliance suite.
+CI runs the same checks on every push and pull request, plus one job that builds the firmware and runs it on the emulator, and one that runs the compliance suite and the disassembler cross-check. `tools/test_tracediff.py` tests the trace comparison script.
+
+## Limitations
+
+- RV32I only: no `mul`/`div`, atomics, compressed instructions or floating point. Programs built with those extensions are rejected with a clear message or fail as illegal instructions.
+- No CSRs, privilege levels, traps or interrupts. `ecall` and `ebreak` stop the run instead of trapping.
+- One hart, flat memory, no caches, no timing model.
+- The Renode comparison covers the instruction stream, not register values (Renode's trace has none), and only the programs listed in [docs/renode.md](docs/renode.md).
 
 ## License
 

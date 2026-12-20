@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A small RISC-V (RV32I) emulator written in Rust"
 license = "MIT"
+repository = "https://github.com/Charon6000/rv32-emu"
 readme = "README.md"
 keywords = ["riscv", "emulator", "rv32i", "embedded"]
 categories = ["emulators", "embedded"]
