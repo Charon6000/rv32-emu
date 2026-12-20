@@ -70,15 +70,43 @@ impl Cpu {
     /// - [`Error::Unmapped`] (or any error from `mem`) for a failing
     ///   fetch, load or store.
     pub fn step<M: Memory>(&mut self, mem: &mut M) -> Result<StepEvent> {
-        let pc = self.pc;
-        check_aligned(pc)?;
-        let word = mem.load(pc, Width::Word)?;
+        let (_, instruction) = self.fetch_decode(mem)?;
+        self.execute(mem, instruction)
+    }
 
+    /// Fetches and decodes the instruction at the current PC without
+    /// executing it. Returns the raw word and the decoded instruction.
+    ///
+    /// This is the first half of [`Cpu::step`] and fails with exactly the
+    /// same errors (misaligned PC, failing fetch, illegal encoding).
+    ///
+    /// # Errors
+    ///
+    /// See [`Cpu::step`].
+    pub fn fetch_decode<M: Memory>(&self, mem: &mut M) -> Result<(u32, Instruction)> {
+        check_aligned(self.pc)?;
+        let word = mem.load(self.pc, Width::Word)?;
+        Ok((word, decode(word)?))
+    }
+
+    /// Executes an already decoded instruction located at the current PC
+    /// (the second half of [`Cpu::step`]; `instruction` must be what
+    /// [`Cpu::fetch_decode`] returned for the current PC).
+    ///
+    /// # Errors
+    ///
+    /// See [`Cpu::step`] (apart from the errors of the fetch itself).
+    pub fn execute<M: Memory>(
+        &mut self,
+        mem: &mut M,
+        instruction: Instruction,
+    ) -> Result<StepEvent> {
+        let pc = self.pc;
         let next = pc.wrapping_add(4);
         let mut new_pc = next;
         let mut event = StepEvent::Executed;
 
-        match decode(word)? {
+        match instruction {
             Instruction::Lui { rd, imm } => self.set_reg(rd, imm),
             Instruction::Auipc { rd, imm } => self.set_reg(rd, pc.wrapping_add(imm)),
             Instruction::Jal { rd, imm } => {
