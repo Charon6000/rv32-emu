@@ -11,7 +11,7 @@ $ cargo run --release -- run firmware/build/hello.elf
 Hello from RISC-V!
 ```
 
-> **Status: work in progress.** C programs compiled for RV32I load from ELF files and run on the emulator, printing through a memory-mapped UART. Next: the official `riscv-tests` compliance suite and an execution trace. See the [roadmap](#roadmap).
+> **Status: work in progress.** C programs compiled for RV32I load from ELF files and run on the emulator, printing through a memory-mapped UART. All 43 programs of the official `riscv-tests` rv32ui suite pass ([details](#compliance)). Next: an execution trace and a comparison with Renode. See the [roadmap](#roadmap).
 
 ## Why
 
@@ -108,6 +108,39 @@ UART_TX = 'A';
 
 Programs are built with `-march=rv32i -mabi=ilp32 -ffreestanding -nostdlib`. RV32I has no multiply or divide instruction and there is no runtime library, so the firmware avoids `*`, `/` and `%` on variables (`uart_put_u32` subtracts powers of ten instead of dividing). The Makefile picks a GNU RISC-V toolchain if one is installed and otherwise falls back to `clang` + `lld`; CI builds the firmware with clang and runs it on the emulator. `make -C firmware disasm` shows the generated machine code.
 
+## Compliance
+
+The emulator runs the official [riscv-tests](https://github.com/riscv-software-src/riscv-tests) `rv32ui` suite (user-level integer instructions). **All 43 programs pass**, each in between 5 and 927 instructions.
+
+```sh
+bash compliance/build.sh                          # fetches a pinned riscv-tests commit, builds the ELF files
+cargo test --test riscv_tests -- --nocapture      # runs them and prints a per-test table
+```
+
+| Group            | Tests                                    | Result |
+|------------------|------------------------------------------|--------|
+| Arithmetic       | `add` `addi` `sub`                       | 3/3    |
+| Logic            | `and` `andi` `or` `ori` `xor` `xori`     | 6/6    |
+| Shifts           | `sll` `slli` `srl` `srli` `sra` `srai`   | 6/6    |
+| Comparison       | `slt` `slti` `sltu` `sltiu`              | 4/4    |
+| Upper immediates | `lui` `auipc`                            | 2/2    |
+| Branches         | `beq` `bne` `blt` `bge` `bltu` `bgeu`    | 6/6    |
+| Jumps            | `jal` `jalr`                             | 2/2    |
+| Loads            | `lb` `lbu` `lh` `lhu` `lw`               | 5/5    |
+| Stores           | `sb` `sh` `sw`                           | 3/3    |
+| Memory patterns  | `ld_st` `st_ld` `ma_data`                | 3/3    |
+| Fences and misc  | `fence` `fence_i` `simple`               | 3/3    |
+
+How it is set up, and what it does not cover:
+
+- **Unmodified test bodies, custom environment.** The instructions, operands and expected values come straight from upstream. Only the program start and end differ: upstream's `p` environment configures machine mode through CSRs and traps, which this emulator does not implement, so `compliance/env/riscv_test.h` replaces it with a minimal one. Results are reported with the same `exit` environment call the upstream `PASS`/`FAIL` macros end with: `a0 = 0` is a pass, otherwise `a0 = (sub-test << 1) | 1` points at the failing `TEST_CASE`.
+- **`fence_i`** passes because `fence.i` is a no-op here. There is no instruction cache (every fetch reads memory), so freshly written code is simply what runs next. A unit test shows this with self-modifying code.
+- **`ma_data`** passes because misaligned loads and stores work directly instead of trapping, which the specification permits.
+- **Not covered:** the M, A and C extensions, CSRs and the privileged tests (`rv32mi`, `rv32si`), none of which the emulator implements.
+- **Reproducible:** `compliance/build.sh` fetches a pinned `riscv-tests` revision. CI runs the whole thing on every push and fails if fewer than 40 tests were found, so it cannot pass by running nothing.
+
+**Does the suite actually catch bugs?** A green table proves little unless failing is possible, so I injected 11 deliberate bugs into the CPU, one at a time (for example `sra` shifting logically, `bltu` comparing signed, `lb` without sign extension, `auipc` forgetting the PC). The suite caught 9, always in the expected tests and with the right sub-test number. Of the two survivors, one (`jalr` not clearing bit 0 of its target) is covered by a unit test instead, because the official test never jumps to an odd address; the other (`x0` writable) is an equivalent mutant, since reads of `x0` are guarded too, and removing both guards is caught by 21 compliance tests.
+
 ## Architecture
 
 ```mermaid
@@ -141,6 +174,7 @@ flowchart LR
 - **The UART writes to any `Write` sink.** It targets stdout in the CLI and a `SharedBuffer` in tests, so firmware output can be asserted on without capturing the process's stdout.
 - **Failed instructions have no side effects.** If a step returns an error (illegal instruction, unmapped address, misaligned jump), the PC and registers are exactly as before the instruction.
 - **The loader rejects what it cannot run, with a reason.** An ELF that uses the compressed extension or a hard-float ABI is refused up front with a message naming the compiler flag to change, instead of failing later with an opaque "illegal instruction". Segments are placed at their physical address (`p_paddr`), written through the `Memory` trait, and the part of a segment beyond its file data (`.bss`) is zero-filled.
+- **The compliance suite drove a design decision.** The first run passed 42 of 43 tests; the failure was `fence_i`, which uses `fence.i` (Zifencei). Since there is no instruction cache, `fence.i` is accepted as a no-op instead of being rejected as illegal. The spec also says reserved fields in the fence encodings must be ignored, and the same test checks it, so the decoder ignores `rd`, `rs1` and `imm` of both fences.
 - **The CPU does not decide what `ecall` means.** `step` just reports `StepEvent::Ecall`; the `run` module gives it a meaning (exit). A different front end could implement other calls without touching the CPU.
 - **Errors are values.** The library has no `unwrap()` and no `unsafe` (`unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"` in `Cargo.toml`).
 - **Tests are independent of the code under test.** The decoder is checked against words taken from real assembler output, and against a separate test-only encoder written from the spec's format diagrams, so a bug has to be made twice, identically, to go unnoticed. The loader and CLI tests build ELF files byte by byte (including deliberately broken ones), so they need no compiler.
@@ -150,7 +184,7 @@ flowchart LR
 - `ecall` and `ebreak` do not trap; `step` returns `StepEvent::Ecall` / `StepEvent::Ebreak` with the PC already advanced, so the host decides what they mean (`rvemu` stops on both).
 - Every instruction must be 4-byte aligned (no compressed extension); a misaligned PC or taken jump/branch target is an error. A branch that is *not* taken never traps.
 - Misaligned loads and stores are not trapped by the CPU; whether they work is up to the `Memory` implementation (RAM allows them).
-- `fence` is a no-op (single hart, no caches).
+- `fence` and `fence.i` are no-ops (single hart, no caches, instruction fetches always read memory).
 
 ## Roadmap
 
@@ -160,7 +194,7 @@ flowchart LR
 - [x] Bus, RAM and UART
 - [x] ELF loader and CLI
 - [x] C firmware (hello world, Fibonacci)
-- [ ] `riscv-tests` compliance runner
+- [x] `riscv-tests` compliance runner (rv32ui: 43/43)
 - [ ] Execution trace (`--trace`) and comparison with [Renode](https://renode.io)
 
 ## Development
@@ -172,9 +206,9 @@ cargo test
 cargo doc --no-deps --open
 ```
 
-Tests come in three layers: unit tests next to the code (decoder, CPU, bus, devices, run loop), integration tests in `tests/` that exercise the ELF loader and the `rvemu` binary on hand-built ELF files, and `tests/firmware.rs`, which runs the compiled C programs. The firmware tests are skipped with a message when `firmware/build/` does not exist; set `REQUIRE_FIRMWARE=1` (as CI does) to make that an error.
+Tests come in four layers: unit tests next to the code (decoder, CPU, bus, devices, run loop), integration tests in `tests/` that exercise the ELF loader and the `rvemu` binary on hand-built ELF files, `tests/firmware.rs`, which runs the compiled C programs, and `tests/riscv_tests.rs`, which runs the official [compliance suite](#compliance). The last two are skipped with a message when their ELF files have not been built (`make -C firmware`, `bash compliance/build.sh`); set `REQUIRE_FIRMWARE=1` / `REQUIRE_RISCV_TESTS=1` (as CI does) to make that an error.
 
-CI runs the same checks on every push and pull request, plus a job that builds the firmware and runs it on the emulator.
+CI runs the same checks on every push and pull request, plus one job that builds the firmware and runs it on the emulator, and one that runs the compliance suite.
 
 ## License
 

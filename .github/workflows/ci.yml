@@ -60,3 +60,26 @@ jobs:
         run: cargo test --test firmware
         env:
           REQUIRE_FIRMWARE: "1"
+
+  compliance:
+    name: riscv-tests (rv32ui)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the official rv32ui tests
+        run: bash compliance/build.sh
+
+      - name: Run them on the emulator
+        run: cargo test --test riscv_tests -- --nocapture
+        env:
+          REQUIRE_RISCV_TESTS: "1"
