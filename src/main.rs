@@ -1,7 +1,7 @@
 //! `rvemu`: command-line front end for the emulator.
 //!
 //! ```text
-//! rvemu run firmware.elf [--max-steps N] [--ram-mib M]
+//! rvemu run firmware.elf [--max-steps N] [--ram-mib M] [--trace]
 //! ```
 //!
 //! The process exit status is the program's own exit code (the low 8 bits of
@@ -15,6 +15,7 @@
 //! | 133    | the program executed `ebreak` (128 + SIGTRAP)            |
 
 use std::fs;
+use std::io::{LineWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,7 +24,7 @@ use rv32_emu::bus::Bus;
 use rv32_emu::cpu::Cpu;
 use rv32_emu::devices::Uart;
 use rv32_emu::elf;
-use rv32_emu::run::{Outcome, run};
+use rv32_emu::run::{Outcome, run, run_traced};
 
 const EXIT_ERROR: u8 = 1;
 const EXIT_STEP_LIMIT: u8 = 124;
@@ -56,6 +57,10 @@ struct RunArgs {
     /// Amount of RAM, in MiB
     #[arg(long, value_name = "MIB", default_value_t = 16)]
     ram_mib: u32,
+
+    /// Print every executed instruction (PC, disassembly, effects) to stderr
+    #[arg(long)]
+    trace: bool,
 }
 
 fn main() -> ExitCode {
@@ -85,8 +90,17 @@ fn run_command(args: &RunArgs) -> Result<ExitCode, String> {
     let entry = elf::load(&mut bus, &image).map_err(|e| format!("{}: {e}", args.elf.display()))?;
 
     let mut cpu = Cpu::new(entry);
-    let summary = run(&mut cpu, &mut bus, args.max_steps)
-        .map_err(|e| format!("{e} (pc = {:#010x})", cpu.pc))?;
+    let result = if args.trace {
+        // stderr keeps stdout clean for the program's UART output. Write
+        // errors (e.g. a closed pipe) must not change the program's run.
+        let mut err = LineWriter::new(std::io::stderr().lock());
+        run_traced(&mut cpu, &mut bus, args.max_steps, |record| {
+            let _ = writeln!(err, "{record}");
+        })
+    } else {
+        run(&mut cpu, &mut bus, args.max_steps)
+    };
+    let summary = result.map_err(|e| format!("{e} (pc = {:#010x})", cpu.pc))?;
 
     Ok(match summary.outcome {
         Outcome::Exit { code } => ExitCode::from((code & 0xff) as u8),

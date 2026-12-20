@@ -15,6 +15,7 @@
 use crate::bus::Memory;
 use crate::cpu::{Cpu, StepEvent};
 use crate::error::{Error, Result};
+use crate::trace::{TraceRecord, step_traced};
 
 /// `a7` value of the `exit` environment call.
 pub const SYS_EXIT: u32 = 93;
@@ -57,6 +58,34 @@ pub struct Summary {
 /// points at the failing instruction, except for an unsupported `ecall`,
 /// where it points just past it.
 pub fn run<M: Memory>(cpu: &mut Cpu, mem: &mut M, max_steps: Option<u64>) -> Result<Summary> {
+    run_loop(cpu, mem, max_steps, |cpu, mem| cpu.step(mem))
+}
+
+/// Like [`run`], but calls `on_step` with a [`TraceRecord`] after every
+/// executed instruction (including the final `ecall`/`ebreak`).
+///
+/// # Errors
+///
+/// The same as [`run`]. The instruction that fails is not reported.
+pub fn run_traced<M: Memory>(
+    cpu: &mut Cpu,
+    mem: &mut M,
+    max_steps: Option<u64>,
+    mut on_step: impl FnMut(&TraceRecord),
+) -> Result<Summary> {
+    run_loop(cpu, mem, max_steps, |cpu, mem| {
+        let (event, record) = step_traced(cpu, mem)?;
+        on_step(&record);
+        Ok(event)
+    })
+}
+
+fn run_loop<M: Memory>(
+    cpu: &mut Cpu,
+    mem: &mut M,
+    max_steps: Option<u64>,
+    mut step: impl FnMut(&mut Cpu, &mut M) -> Result<StepEvent>,
+) -> Result<Summary> {
     let mut steps: u64 = 0;
     loop {
         if max_steps.is_some_and(|limit| steps >= limit) {
@@ -65,7 +94,7 @@ pub fn run<M: Memory>(cpu: &mut Cpu, mem: &mut M, max_steps: Option<u64>) -> Res
                 steps,
             });
         }
-        let event = cpu.step(mem)?;
+        let event = step(cpu, mem)?;
         steps += 1;
         match event {
             StepEvent::Executed => {}

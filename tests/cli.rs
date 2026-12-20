@@ -151,3 +151,32 @@ fn help_mentions_the_run_command() -> Result<(), Box<dyn Error>> {
     assert!(String::from_utf8_lossy(&output.stdout).contains("run"));
     Ok(())
 }
+
+#[test]
+fn trace_goes_to_stderr_and_leaves_stdout_alone() -> Result<(), Box<dyn Error>> {
+    let elf = TempFile::elf(
+        "trace.elf",
+        &[LUI_A1_UART, LI_A2_A, SB_A2_A1, LI_A7_EXIT, LI_A0_0, ECALL],
+    )?;
+    let output = rvemu(&["run", "--trace"], Some(&elf))?;
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"A");
+    let expected = "\
+80000000  100005b7  lui a1, 0x10000               a1=0x10000000
+80000004  04100613  addi a2, zero, 65             a2=0x00000041
+80000008  00c58023  sb a2, 0(a1)                  [0x10000000] <- 0x41
+8000000c  05d00893  addi a7, zero, 93             a7=0x0000005d
+80000010  00000513  addi a0, zero, 0              a0=0x00000000
+80000014  00000073  ecall
+";
+    assert_eq!(stderr(&output), expected);
+    Ok(())
+}
+
+#[test]
+fn without_trace_stderr_is_empty() -> Result<(), Box<dyn Error>> {
+    let elf = TempFile::elf("notrace.elf", &[LI_A7_EXIT, LI_A0_0, ECALL])?;
+    let output = rvemu(&["run"], Some(&elf))?;
+    assert!(output.stderr.is_empty());
+    Ok(())
+}

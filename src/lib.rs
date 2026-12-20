@@ -25,6 +25,7 @@ pub mod devices;
 pub mod elf;
 pub mod error;
 pub mod run;
+pub mod trace;
 
 #[cfg(test)]
 mod testutil;
