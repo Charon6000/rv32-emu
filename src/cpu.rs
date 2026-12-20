@@ -112,7 +112,7 @@ impl Cpu {
             Instruction::Op { op, rd, rs1, rs2 } => {
                 self.set_reg(rd, alu(op, self.reg(rs1), self.reg(rs2)));
             }
-            Instruction::Fence => {}
+            Instruction::Fence | Instruction::FenceI => {}
             Instruction::Ecall => event = StepEvent::Ecall,
             Instruction::Ebreak => event = StepEvent::Ebreak,
         }
@@ -564,6 +564,27 @@ mod tests {
         assert_eq!(cpu.step(&mut mem)?, StepEvent::Ebreak);
         assert_eq!(cpu.step(&mut mem)?, StepEvent::Ecall);
         assert_eq!(cpu.pc, BASE + 12);
+        Ok(())
+    }
+
+    /// `fence.i` can be a no-op because every fetch reads memory: code that
+    /// was just overwritten is what gets executed.
+    #[test]
+    fn fence_i_is_a_nop_and_self_modified_code_is_executed() -> Result<()> {
+        let program = [
+            t::lui(1, 0x0070_0000),
+            t::addi(1, 1, 0x293), // x1 = encoding of `addi x5, x0, 7`
+            t::auipc(2, 0),       // x2 = BASE + 8
+            t::sw(1, 2, 16),      // overwrite the instruction at BASE + 24
+            t::FENCE_I,
+            t::addi(6, 0, 1),
+            t::addi(5, 0, 99), // BASE + 24: replaced before it runs
+            t::ECALL,
+        ];
+        assert_eq!(t::addi(5, 0, 7), 0x0070_0293, "test setup");
+        let (cpu, _) = run(&program, &[])?;
+        assert_eq!(cpu.reg(5), 7, "the patched instruction must be executed");
+        assert_eq!(cpu.reg(6), 1);
         Ok(())
     }
 }

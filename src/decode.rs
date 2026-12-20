@@ -4,6 +4,8 @@
 //! are decoded here (sign-extended and re-assembled from their scattered bit
 //! positions), so the CPU never touches raw bit fields.
 //!
+//! Besides the base ISA, `fence.i` (from Zifencei) is accepted, as a no-op.
+//!
 //! Encodings that are reserved, or that belong to extensions this emulator
 //! does not implement (M, A, C, Zicsr, ...), are rejected with
 //! [`Error::IllegalInstruction`].
@@ -141,6 +143,9 @@ pub enum Instruction {
     Op { op: AluOp, rd: u8, rs1: u8, rs2: u8 },
     /// `fence`: memory ordering (a no-op in this single-hart emulator).
     Fence,
+    /// `fence.i`: instruction-fetch fence (a no-op: there is no instruction
+    /// cache, every fetch reads memory, so self-modifying code just works).
+    FenceI,
     /// `ecall`: environment call.
     Ecall,
     /// `ebreak`: breakpoint.
@@ -302,7 +307,12 @@ pub fn decode(word: u32) -> Result<Instruction> {
             };
             Ok(Instruction::Op { op, rd, rs1, rs2 })
         }
-        OPCODE_MISC_MEM if funct3 == 0 => Ok(Instruction::Fence),
+        // The reserved fields (rd, rs1, imm) of both fences must be ignored.
+        OPCODE_MISC_MEM => match funct3 {
+            0b000 => Ok(Instruction::Fence),
+            0b001 => Ok(Instruction::FenceI),
+            _ => Err(illegal()),
+        },
         OPCODE_SYSTEM => match word {
             ECALL => Ok(Instruction::Ecall),
             EBREAK => Ok(Instruction::Ebreak),
@@ -454,6 +464,7 @@ mod tests {
                 },
             ),
             (0x0ff0_000f, Instruction::Fence),
+            (0x0000_100f, Instruction::FenceI),
             (0x0000_0073, Instruction::Ecall),
             (0x0010_0073, Instruction::Ebreak),
         ];
@@ -633,6 +644,14 @@ mod tests {
         );
     }
 
+    /// The spec requires implementations to ignore the reserved fields of the
+    /// fences; riscv-tests' `fence_i` checks this with `.word 0xffff970f`.
+    #[test]
+    fn reserved_fields_of_fence_instructions_are_ignored() {
+        assert_eq!(decode(0xffff_970f), Ok(Instruction::FenceI)); // rd, rs1, imm all set
+        assert_eq!(decode(0xffff_800f), Ok(Instruction::Fence));
+    }
+
     #[test]
     fn rejects_illegal_encodings() {
         let illegal = [
@@ -647,7 +666,8 @@ mod tests {
             t::r_type(0b000_0001, 3, 2, 0b001, 1, 0x13), // slli with funct7 != 0
             t::r_type(0b010_0000, 3, 2, 0b001, 1, 0x13), // "sra-left" shift
             t::r_type(0b010_0000, 3, 2, 0b111, 1, 0x33), // funct7 0x20 on AND
-            0x0000_100f,                                 // fence.i (Zifencei)
+            t::i_type(0, 0, 0b010, 0, 0x0f),             // reserved MISC-MEM funct3
+            t::i_type(0, 0, 0b111, 0, 0x0f),             // reserved MISC-MEM funct3
             0x3004_7073,                                 // csrrci (Zicsr)
             0x0020_0073,                                 // uret-like SYSTEM encoding
             0x1050_0073,                                 // wfi

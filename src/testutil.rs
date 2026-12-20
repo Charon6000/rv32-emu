@@ -191,6 +191,7 @@ pub fn and(rd: u32, rs1: u32, rs2: u32) -> u32 {
 pub const ECALL: u32 = 0x0000_0073;
 pub const EBREAK: u32 = 0x0010_0073;
 pub const FENCE: u32 = 0x0ff0_000f;
+pub const FENCE_I: u32 = 0x0000_100f;
 
 // --- memory ----------------------------------------------------------------
 
